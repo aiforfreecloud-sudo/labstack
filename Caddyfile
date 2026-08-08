@@ -1,0 +1,38 @@
+{
+    email {$ADMIN_EMAIL}
+}
+
+{$BASE_DOMAIN} {
+    respond "LabStack is online. Use git.{$BASE_DOMAIN}, s3.{$BASE_DOMAIN}, tabby.{$BASE_DOMAIN}, jupyter.{$BASE_DOMAIN}, ai.{$BASE_DOMAIN}." 200
+}
+
+git.{$BASE_DOMAIN} {
+    request_body {
+        max_size 5GB
+    }
+    reverse_proxy forgejo:3000
+}
+
+s3.{$BASE_DOMAIN} {
+    reverse_proxy minio:9001
+}
+
+api.s3.{$BASE_DOMAIN} {
+    reverse_proxy minio:9000
+}
+
+tabby.{$BASE_DOMAIN} {
+    reverse_proxy tabby:8080
+}
+
+jupyter.{$BASE_DOMAIN} {
+    reverse_proxy jupyterhub:8000
+}
+
+ai.{$BASE_DOMAIN} {
+    @internal remote_ip private_ranges
+    handle @internal {
+        reverse_proxy ollama:11434
+    }
+    respond "Ollama endpoint is restricted to private network ranges by default." 403
+}

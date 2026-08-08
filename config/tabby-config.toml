@@ -1,0 +1,12 @@
+[model.completion.http]
+kind = "ollama/completion"
+api_endpoint = "http://ollama:11434"
+model_name = "qwen2.5-coder:7b"
+
+[model.chat.http]
+kind = "ollama/chat"
+api_endpoint = "http://ollama:11434"
+model_name = "qwen2.5-coder:7b"
+
+[server]
+external_url = "${TABBY_EXTERNAL_URL}"

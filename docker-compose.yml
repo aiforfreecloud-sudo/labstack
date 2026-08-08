@@ -1,0 +1,231 @@
+name: labstack
+
+services:
+  caddy:
+    image: caddy:2.8-alpine
+    container_name: labstack-caddy
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Asia/Kuala_Lumpur}
+      BASE_DOMAIN: ${BASE_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./data/caddy:/data
+      - ./data/caddy_config:/config
+    networks:
+      - labstack
+    depends_on:
+      - forgejo
+      - minio
+      - ollama
+      - tabby
+      - jupyterhub
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: labstack-cloudflared
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Asia/Kuala_Lumpur}
+      CLOUDFLARE_TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    command: >-
+      sh -lc 'if [ -z "$$CLOUDFLARE_TUNNEL_TOKEN" ]; then
+        echo "CLOUDFLARE_TUNNEL_TOKEN is not set; cloudflared idle.";
+        sleep infinity;
+      else
+        exec cloudflared tunnel --no-autoupdate run --token "$$CLOUDFLARE_TUNNEL_TOKEN";
+      fi'
+    networks:
+      - labstack
+    depends_on:
+      - caddy
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: labstack-postgres
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Asia/Kuala_Lumpur}
+      POSTGRES_DB: forgejo
+      POSTGRES_USER: forgejo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    networks:
+      - labstack
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U forgejo -d forgejo"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  forgejo:
+    image: codeberg.org/forgejo/forgejo:9
+    container_name: labstack-forgejo
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Asia/Kuala_Lumpur}
+      USER_UID: 1000
+      USER_GID: 1000
+      FORGEJO__database__DB_TYPE: postgres
+      FORGEJO__database__HOST: postgres:5432
+      FORGEJO__database__NAME: forgejo
+      FORGEJO__database__USER: forgejo
+      FORGEJO__database__PASSWD: ${POSTGRES_PASSWORD}
+      FORGEJO__server__DOMAIN: git.${BASE_DOMAIN}
+      FORGEJO__server__ROOT_URL: https://git.${BASE_DOMAIN}/
+      FORGEJO__server__SSH_DOMAIN: git.${BASE_DOMAIN}
+      FORGEJO__server__SSH_PORT: ${FORGEJO_SSH_PORT:-2222}
+      FORGEJO__server__START_SSH_SERVER: "true"
+      FORGEJO__service__DISABLE_REGISTRATION: "true"
+      FORGEJO__service__SHOW_REGISTRATION_BUTTON: "false"
+      FORGEJO__security__INSTALL_LOCK: "true"
+      FORGEJO__repository__ENABLE_PUSH_CREATE_USER: "true"
+      FORGEJO__repository__ENABLE_PUSH_CREATE_ORG: "true"
+      FORGEJO__server__LFS_START_SERVER: "true"
+      FORGEJO__lfs__STORAGE_TYPE: minio
+      FORGEJO__lfs__MINIO_ENDPOINT: minio:9000
+      FORGEJO__lfs__MINIO_ACCESS_KEY_ID: ${MINIO_ROOT_USER}
+      FORGEJO__lfs__MINIO_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
+      FORGEJO__lfs__MINIO_BUCKET: forgejo-lfs
+      FORGEJO__lfs__MINIO_LOCATION: ${MINIO_REGION:-us-east-1}
+      FORGEJO__lfs__MINIO_USE_SSL: "false"
+    volumes:
+      - ./data/forgejo:/data
+      - /etc/timezone:/etc/timezone:ro
+      - /etc/localtime:/etc/localtime:ro
+    ports:
+      - "${FORGEJO_SSH_PORT:-2222}:22"
+    networks:
+      - labstack
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+
+  minio:
+    image: minio/minio:latest
+    container_name: labstack-minio
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Asia/Kuala_Lumpur}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_BROWSER_REDIRECT_URL: https://s3.${BASE_DOMAIN}/
+    command: server /data --console-address ":9001"
+    volumes:
+      - ./data/minio:/data
+    networks:
+      - labstack
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9000/minio/health/live >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  minio-init:
+    image: minio/mc:latest
+    container_name: labstack-minio-init
+    restart: "no"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    entrypoint: ["/bin/sh", "-lc"]
+    command: >-
+      mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" &&
+      mc mb --ignore-existing local/forgejo-lfs &&
+      mc mb --ignore-existing local/research-data &&
+      mc mb --ignore-existing local/ci-artifacts &&
+      mc mb --ignore-existing local/backups
+    networks:
+      - labstack
+    depends_on:
+      minio:
+        condition: service_healthy
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: labstack-ollama
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Asia/Kuala_Lumpur}
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-24h}
+    volumes:
+      - ./data/ollama:/root/.ollama
+    networks:
+      - labstack
+
+  tabby:
+    image: registry.tabbyml.com/tabbyml/tabby:latest
+    container_name: labstack-tabby
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Asia/Kuala_Lumpur}
+      TABBY_MODEL_CACHE_ROOT: /data/models
+    command: ["serve", "--host", "0.0.0.0", "--port", "8080"]
+    volumes:
+      - ./data/tabby:/data
+      - ./config/tabby-config.toml:/data/config.toml:ro
+    networks:
+      - labstack
+    depends_on:
+      - ollama
+
+  jupyterhub:
+    build:
+      context: ./jupyterhub
+    container_name: labstack-jupyterhub
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Asia/Kuala_Lumpur}
+      JUPYTERHUB_PASSWORD: ${JUPYTERHUB_PASSWORD}
+      JUPYTERHUB_ADMIN_USER: ${JUPYTERHUB_ADMIN_USER:-admin}
+    volumes:
+      - ./data/jupyterhub:/srv/jupyterhub
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - labstack
+
+  restic:
+    image: restic/restic:latest
+    container_name: labstack-restic
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-lc"]
+    command: >-
+      if [ -z "$$RESTIC_REPOSITORY" ] || [ -z "$$RESTIC_PASSWORD" ]; then
+        echo "Restic is not configured; sleeping.";
+        sleep infinity;
+      fi;
+      if ! restic snapshots >/dev/null 2>&1; then restic init; fi;
+      while true; do
+        restic backup /source;
+        restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune;
+        sleep $${BACKUP_INTERVAL_SECONDS:-86400};
+      done
+    environment:
+      TZ: ${TZ:-Asia/Kuala_Lumpur}
+      RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:-}
+      RESTIC_PASSWORD: ${RESTIC_PASSWORD:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-auto}
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
+    volumes:
+      - ./data:/source:ro
+    networks:
+      - labstack
+    depends_on:
+      - minio
+      - forgejo
+      - ollama
+      - tabby
+      - jupyterhub
+
+networks:
+  labstack:
+    driver: bridge

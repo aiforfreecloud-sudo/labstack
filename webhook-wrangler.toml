@@ -1,0 +1,35 @@
+# wrangler.toml for LabStack Webhook Receiver
+# Deploy: wrangler deploy
+
+name = "labstack-webhook-receiver"
+main = "forgejo-webhook-receiver.js"
+compatibility_date = "2024-04-17"
+
+# Environment variables
+[vars]
+FORGEJO_URL = "https://git.yourdomain.com"
+
+# KV Namespace for memory (optional but recommended)
+# Create with: wrangler kv:namespace create LABSTACK_MEMORY
+[[kv_namespaces]]
+binding = "MEMORY"
+id = "your-kv-namespace-id"
+
+# Cron trigger for health monitoring
+# Uncomment if using the combined health-monitor.js
+# [triggers]
+# crons = ["0 * * * *"]  # Every hour
+
+# Secrets (set via: wrangler secret put <NAME>)
+# Do NOT commit these values!
+# - MINIMAX_API_KEY: Your MiniMax API key
+# - GOOGLE_AI_KEY: Your Google AI Studio API key (fallback)
+# - FORGEJO_WEBHOOK_SECRET: Shared secret for webhook signature verification
+# - FORGEJO_ADMIN_TOKEN: Forgejo admin token for posting comments
+# - DISCORD_WEBHOOK_URL: Optional Discord webhook for alerts
+# - SLACK_WEBHOOK_URL: Optional Slack webhook for alerts
+
+# Development
+[dev]
+port = 8787
+local_protocol = "http"

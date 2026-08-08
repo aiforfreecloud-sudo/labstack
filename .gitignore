@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+build/
+.wrangler/
+__pycache__/
+*.pyc
+*.log
+*.zip
+*.pdf
+.DS_Store
